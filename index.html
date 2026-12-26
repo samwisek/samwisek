@@ -98,7 +98,7 @@ async function upload(file) {
   const ext = f !== file ? "jpg" : (file.name.split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "");
   const path = "media/" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) + "." + ext;
   const res = await store(path, "POST", f.type, f);
-  if (!res.ok) throw res.status;
+  if (!res.ok) throw "Upload " + res.status + " " + (await res.text()).slice(0, 150);
   return base() + "public/" + path;
 }
 function delBtn(t, id, media) {
@@ -200,7 +200,7 @@ function form(kind, hint, box) {
       await add("posts", { kind, media, name: kind === "confess" ? "Anonymous" : name.value.trim() || "Mystery person",
         text: text.value.trim(), extra: kind === "birthday" ? extra.value.slice(5) : "" });
       return show();
-    } catch (e) { msg.textContent = e === "big" ? "Too big. Pick a shorter video (under 20 MB)." : "Didn't send. Check your internet and try again."; }
+    } catch (e) { msg.textContent = e === "big" ? "Too big. Pick a shorter video (under 20 MB)." : "Didn't send. Error: " + (e.message || e); }
     b.disabled = false;
   };
   if (kind !== "confess") f.append(name);
