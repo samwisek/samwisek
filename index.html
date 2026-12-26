@@ -26,7 +26,7 @@ summary{cursor:pointer;margin:10px 0;font-weight:800}
 .note{background:var(--c);transform:rotate(-1deg)}
 .note:nth-child(even){transform:rotate(1.2deg)}
 .note small{display:block;margin-top:6px}
-.note img{max-width:100%;border-radius:10px;margin-top:8px}
+.note video,.note img{max-width:100%;border-radius:10px;margin-top:8px}
 .wide{display:block;width:100%;margin-top:8px;text-align:left}
 .bar{height:10px;background:#ff4fa3;border-radius:6px;margin-top:4px}
 </style>
@@ -75,11 +75,40 @@ async function add(t, row) {
   try { localStorage.setItem(t, JSON.stringify(a)); } catch {}
 }
 
-function delBtn(t, id) {
+const base = () => URL_.replace(/\/$/, "") + "/storage/v1/object/";
+function store(path, method, type, body) {
+  const h = { apikey: KEY };
+  if (type) h["Content-Type"] = type;
+  if (token || KEY.startsWith("eyJ")) h.Authorization = "Bearer " + (token || KEY);
+  return fetch(base() + path, { method, headers: h, body });
+}
+async function shrink(file) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+  try {
+    const img = await createImageBitmap(file), k = Math.min(1, 1280 / Math.max(img.width, img.height));
+    const c = el("canvas", "", { width: img.width * k, height: img.height * k });
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(res => c.toBlob(b => res(b || file), "image/jpeg", .8));
+  } catch { return file; }
+}
+async function upload(file) {
+  if (!LIVE) throw 0;
+  const f = await shrink(file);
+  if (f.size > 20 * 1024 * 1024) throw "big";
+  const ext = f !== file ? "jpg" : (file.name.split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const path = "media/" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) + "." + ext;
+  const res = await store(path, "POST", f.type, f);
+  if (!res.ok) throw res.status;
+  return base() + "public/" + path;
+}
+function delBtn(t, id, media) {
   const b = el("button", "Delete");
   b.onclick = async () => {
     if (!confirm("Delete this?")) return;
-    try { await api(t + "?id=eq." + id, null, "DELETE"); show(); } catch { b.textContent = "Failed. Sign in again"; }
+    try {
+      if (media) await store("media/" + media.split("/").pop(), "DELETE");
+      await api(t + "?id=eq." + id, null, "DELETE"); show();
+    } catch { b.textContent = "Failed. Sign in again"; }
   };
   return b;
 }
@@ -155,22 +184,29 @@ function form(kind, hint, box) {
   const f = el("div", "", { className: "box" });
   const name = el("input", "", { placeholder: kind === "birthday" ? "Whose birthday?" : "Your nickname", maxLength: 30 });
   const text = el("textarea", "", { placeholder: hint, maxLength: 300, rows: 3 });
-  const extra = el("input", "", kind === "birthday" ? { type: "date" } : { placeholder: kind === "memes" ? "Image link (optional)" : "Link to video/photo (optional)", maxLength: 300 });
+  const extra = el("input", "", { type: "date" });
+  const pick = el("input", "", { type: "file", accept: "image/*,video/*" });
+  const label = el("label", "📷 Add a photo or short video (optional)");
+  label.append(pick);
   const msg = el("p");
   const b = el("button", "Post it");
   b.onclick = async () => {
-    if (!text.value.trim() || (kind === "birthday" && (!extra.value || !name.value.trim()))) return msg.textContent = "Fill it in first 👀";
+    const file = pick.files[0];
+    if ((!text.value.trim() && !file) || (kind === "birthday" && (!extra.value || !name.value.trim()))) return msg.textContent = "Fill it in first 👀";
     b.disabled = true;
     try {
-      await add("posts", { kind, name: kind === "confess" ? "Anonymous" : name.value.trim() || "Mystery person",
-        text: text.value.trim(), extra: kind === "birthday" ? extra.value.slice(5) : extra.value.trim() });
+      msg.textContent = file ? "Uploading, please wait…" : "";
+      const media = file ? await upload(file) : "";
+      await add("posts", { kind, media, name: kind === "confess" ? "Anonymous" : name.value.trim() || "Mystery person",
+        text: text.value.trim(), extra: kind === "birthday" ? extra.value.slice(5) : "" });
       return show();
-    } catch { msg.textContent = "Didn't send. Check your internet and try again."; }
+    } catch (e) { msg.textContent = e === "big" ? "Too big. Pick a shorter video (under 20 MB)." : "Didn't send. Check your internet and try again."; }
     b.disabled = false;
   };
   if (kind !== "confess") f.append(name);
   f.append(text);
-  if (["memes", "talent", "birthday"].includes(kind)) f.append(extra);
+  if (kind === "birthday") f.append(extra);
+  if (kind !== "confess") f.append(label);
   f.append(b, msg);
   box.append(f);
 }
@@ -193,8 +229,11 @@ async function wall(kind, color, box) {
       if (/\.(jpe?g|png|gif|webp)(\?|$)/i.test(p.extra)) n.append(el("img", "", { src: p.extra, alt: "" }));
       else n.append(el("a", "Open link", { href: p.extra, target: "_blank", rel: "noopener noreferrer" }));
     }
+    if (p.media) n.append(/\.(jpe?g|png|gif|webp|heic)$/i.test(p.media)
+      ? el("img", "", { src: p.media, alt: "" })
+      : el("video", "", { src: p.media, controls: true, playsInline: true, preload: "metadata" }));
     replies(p, all.filter(x => x.post_id === p.id), n);
-    if (token) n.append(delBtn("posts", p.id));
+    if (token) n.append(delBtn("posts", p.id, p.media));
     box.append(n);
   }
 }
