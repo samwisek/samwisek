@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Class Chaos: Holiday Edition</title>
+<link href="https://fonts.googleapis.com/css2?family=Bagel+Fat+One&family=Nunito:wght@600;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#3a2ee8 radial-gradient(#ffffff33 2px,transparent 2px) 0 0/22px 22px;color:#16123a;font:600 16px/1.45 Nunito,system-ui,sans-serif;padding:0 14px 90px}
+header,main{max-width:640px;margin:auto}
+h1{font:400 clamp(46px,15vw,88px)/.95 "Bagel Fat One",cursive;color:#ffe135;text-shadow:5px 5px #16123a;padding:26px 0 10px;transform:rotate(-2deg)}
+header p,#demo{color:#fff}
+#demo{background:#16123a;padding:8px 12px;border-radius:10px;margin-top:10px}
+h2{font:400 30px "Bagel Fat One",cursive;margin-bottom:8px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;overflow-x:auto;gap:8px;padding:10px;background:#16123a;z-index:2}
+button,input,textarea,select{font:800 16px Nunito,sans-serif;border:3px solid #16123a;border-radius:12px;padding:10px 12px;background:#fff;color:#16123a}
+button{cursor:pointer;box-shadow:3px 3px #16123a}
+button:active{transform:translate(3px,3px);box-shadow:none}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #ff4fa3}
+nav button{white-space:nowrap;box-shadow:none}
+nav button.on{background:#ffe135}
+input,textarea,select{width:100%;margin-bottom:8px}
+summary{cursor:pointer;margin:10px 0;font-weight:800}
+.box,.note{border:3px solid #16123a;border-radius:18px;padding:16px;margin-top:18px;box-shadow:6px 6px #16123a;background:#fff;overflow-wrap:anywhere}
+.note{background:var(--c);transform:rotate(-1deg)}
+.note:nth-child(even){transform:rotate(1.2deg)}
+.note small{display:block;margin-top:6px}
+.note img{max-width:100%;border-radius:10px;margin-top:8px}
+.wide{display:block;width:100%;margin-top:8px;text-align:left}
+.bar{height:10px;background:#ff4fa3;border-radius:6px;margin-top:4px}
+</style>
+</head>
+<body>
+<header>
+<h1>Class Chaos</h1>
+<p>Holiday edition. Be funny, be kind, no bullying.</p>
+<p id="demo" hidden>Demo mode: only you can see what you post. Add your Supabase keys to go live.</p>
+</header>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script>
+// 1. PASTE YOUR SUPABASE DETAILS HERE (never the secret / service_role key)
+const URL_ = "";
+const KEY = "";
+
+const LIVE = URL_ && KEY;
+let token = "", open = {};
+const $ = id => document.getElementById(id);
+function el(tag, text, props) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  return Object.assign(e, props || {});
+}
+function load(t) { try { return JSON.parse(localStorage.getItem(t)) || []; } catch { return []; } }
+
+async function api(path, body, method) {
+  const h = { apikey: KEY, "Content-Type": "application/json", Prefer: "return=minimal" };
+  if (token || KEY.startsWith("eyJ")) h.Authorization = "Bearer " + (token || KEY);
+  const r = await fetch(URL_.replace(/\/$/, "") + "/rest/v1/" + path,
+    { method: method || (body ? "POST" : "GET"), headers: h, body: body && JSON.stringify(body) });
+  if (r.status === 401) token = "";
+  if (!r.ok) throw r.status;
+  return body || method ? null : r.json();
+}
+async function read(t) {
+  return LIVE ? api(t + "?select=*&order=id.desc&limit=1000") : load(t).reverse();
+}
+async function add(t, row) {
+  if (LIVE) return api(t, row);
+  const a = load(t);
+  if (t === "votes" && a.some(v => v.poll === row.poll)) throw 409;
+  row.id = Date.now();
+  a.push(row);
+  try { localStorage.setItem(t, JSON.stringify(a)); } catch {}
+}
+
+function delBtn(t, id) {
+  const b = el("button", "Delete");
+  b.onclick = async () => {
+    if (!confirm("Delete this?")) return;
+    try { await api(t + "?id=eq." + id, null, "DELETE"); show(); } catch { b.textContent = "Failed. Sign in again"; }
+  };
+  return b;
+}
+function replies(p, list, n) {
+  const d = el("details", "", { open: !!open[p.id] });
+  d.ontoggle = () => open[p.id] = d.open;
+  d.append(el("summary", "💬 Replies (" + list.length + ")"));
+  for (const x of list) {
+    const line = el("p", x.name + ": " + x.text);
+    if (token) line.append(" ", delBtn("replies", x.id));
+    d.append(line);
+  }
+  const who = el("input", "", { placeholder: "Nickname (optional)", maxLength: 30 });
+  const text = el("input", "", { placeholder: "Say something", maxLength: 200 });
+  const b = el("button", "Reply");
+  b.onclick = async () => {
+    if (!text.value.trim()) return;
+    b.disabled = true;
+    try { await add("replies", { post_id: p.id, name: who.value.trim() || "Anonymous", text: text.value.trim() }); open[p.id] = true; show(); }
+    catch { b.disabled = false; b.textContent = "Didn't send, try again"; }
+  };
+  d.append(who, text, b);
+  n.append(d);
+}
+function admin(box) {
+  const c = el("div", "", { className: "box" });
+  box.append(c);
+  if (!LIVE) return c.append(el("p", "Add your Supabase keys first."));
+  if (!token) {
+    const mail = el("input", "", { placeholder: "Admin email", type: "email" });
+    const pass = el("input", "", { placeholder: "Password", type: "password" });
+    const b = el("button", "Sign in"), msg = el("p");
+    b.onclick = async () => {
+      try {
+        const r = await fetch(URL_.replace(/\/$/, "") + "/auth/v1/token?grant_type=password",
+          { method: "POST", headers: { apikey: KEY, "Content-Type": "application/json" }, body: JSON.stringify({ email: mail.value.trim(), password: pass.value }) });
+        const j = await r.json();
+        if (!j.access_token) throw 0;
+        token = j.access_token; show();
+      } catch { msg.textContent = "Wrong email or password, or no internet."; }
+    };
+    return c.append(mail, pass, b, msg);
+  }
+  const type = el("select");
+  type.append(el("option", "Announcement / funny note", { value: "news" }), el("option", "New poll", { value: "poll" }));
+  const text = el("textarea", "", { placeholder: "Message or poll question", maxLength: 300 });
+  const opts = el("input", "", { placeholder: "Poll options, separated by commas", maxLength: 300 });
+  const b = el("button", "Post as admin"), msg = el("p");
+  b.onclick = async () => {
+    const poll = type.value === "poll";
+    if (!text.value.trim() || (poll && opts.value.split(",").filter(o => o.trim()).length < 2)) return msg.textContent = "Add a message (polls need 2+ options).";
+    try {
+      await add("posts", { kind: type.value, name: "Admin 👑", text: text.value.trim(), extra: poll ? opts.value.trim() : "" });
+      text.value = opts.value = ""; msg.textContent = "Posted!";
+    } catch { msg.textContent = "Didn't send. Sign in again."; }
+  };
+  c.append(type, text, opts, b, msg, el("p", "Delete buttons now show on every tab."));
+}
+
+const tabs = {
+  confess: ["🤫 Confess", "Anonymous confessions", "#ffe135", "Confess something funny. No real names."],
+  shout: ["📣 Shoutouts", "Shoutout board", "#7df2c4", "Big up someone!"],
+  polls: ["🗳️ Polls", "Vote or else"],
+  memes: ["😂 Memes", "Memes and funny quotes", "#ff9ecb", "Drop a quote or joke"],
+  quiz: ["⚔️ Quiz", "Quiz battle"],
+  birthday: ["🎂 Birthdays", "Birthday wall", "#ffc078", "Birthday message"],
+  talent: ["🌟 Talent", "Talent wall", "#a5d8ff", "What's your talent? Show off."],
+  admin: ["👑 Admin", "Admin corner"]
+};
+let now = "confess";
+
+function form(kind, hint, box) {
+  const f = el("div", "", { className: "box" });
+  const name = el("input", "", { placeholder: kind === "birthday" ? "Whose birthday?" : "Your nickname", maxLength: 30 });
+  const text = el("textarea", "", { placeholder: hint, maxLength: 300, rows: 3 });
+  const extra = el("input", "", kind === "birthday" ? { type: "date" } : { placeholder: kind === "memes" ? "Image link (optional)" : "Link to video/photo (optional)", maxLength: 300 });
+  const msg = el("p");
+  const b = el("button", "Post it");
+  b.onclick = async () => {
+    if (!text.value.trim() || (kind === "birthday" && (!extra.value || !name.value.trim()))) return msg.textContent = "Fill it in first 👀";
+    b.disabled = true;
+    try {
+      await add("posts", { kind, name: kind === "confess" ? "Anonymous" : name.value.trim() || "Mystery person",
+        text: text.value.trim(), extra: kind === "birthday" ? extra.value.slice(5) : extra.value.trim() });
+      return show();
+    } catch { msg.textContent = "Didn't send. Check your internet and try again."; }
+    b.disabled = false;
+  };
+  if (kind !== "confess") f.append(name);
+  f.append(text);
+  if (["memes", "talent", "birthday"].includes(kind)) f.append(extra);
+  f.append(b, msg);
+  box.append(f);
+}
+
+async function wall(kind, color, box) {
+  let rows = (await read("posts")).filter(p => p.kind === kind);
+  if (kind === "birthday") {
+    const d = new Date(), today = String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    const key = p => (p.extra < today ? "1" : "0") + p.extra;
+    rows.sort((a, b) => key(a).localeCompare(key(b)));
+    rows.forEach(p => p.tag = p.extra === today ? "🎉 TODAY!" : "📅 " + p.extra.split("-").reverse().join("/"));
+  }
+  const all = (await read("replies")).reverse();
+  if (!rows.length) box.append(el("p", "Nothing here yet. Be the first! 🚀", { className: "box" }));
+  for (const p of rows) {
+    const n = el("div", "", { className: "note" });
+    n.style.setProperty("--c", color);
+    n.append(el("p", p.text), el("small", "— " + p.name + (p.tag ? " · " + p.tag : "")));
+    if (/^https:\/\//.test(p.extra)) {
+      if (/\.(jpe?g|png|gif|webp)(\?|$)/i.test(p.extra)) n.append(el("img", "", { src: p.extra, alt: "" }));
+      else n.append(el("a", "Open link", { href: p.extra, target: "_blank", rel: "noopener noreferrer" }));
+    }
+    replies(p, all.filter(x => x.post_id === p.id), n);
+    if (token) n.append(delBtn("posts", p.id));
+    box.append(n);
+  }
+}
+
+const POLLS = [
+  ["p1", "Holiday mood?", ["Sleeping till noon 😴", "Phone till battery dies 📱", "Sent to the garden 🌽"]],
+  ["p2", "Pick one forever", ["Rolex 🌯", "Chapati and beans 🫘", "Chips and chicken 🍗"]],
+  ["p3", "Would you rather…", ["Fight one giant chicken 🐔", "Fight 50 tiny goats 🐐"]]
+];
+async function polls(box) {
+  const votes = await read("votes");
+  let me;
+  try { me = localStorage.me || (localStorage.me = Math.random().toString(36).slice(2)); } catch { me = "guest" + Date.now(); }
+  const made = (await read("posts")).filter(p => p.kind === "poll")
+    .map(p => ["a" + p.id, p.text, p.extra.split(",").map(o => o.trim()).filter(Boolean).slice(0, 6), p.id]);
+  for (const [id, q, opts, pid] of [...made, ...POLLS]) {
+    const c = el("div", "", { className: "box" });
+    const all = votes.filter(v => v.poll === id);
+    c.append(el("h3", q));
+    opts.forEach((o, i) => {
+      const n = all.filter(v => v.choice === i).length;
+      const b = el("button", o + " · " + n, { className: "wide" });
+      const bar = el("div", "", { className: "bar" });
+      bar.style.width = (all.length ? n / all.length * 100 : 0) + "%";
+      b.onclick = async () => {
+        try { await add("votes", { poll: id, choice: i, voter: me }); show(); }
+        catch (e) { b.textContent = e === 409 ? "You already voted 😏" : "Didn't send, try again"; }
+      };
+      c.append(b, bar);
+    });
+    if (token && pid) c.append(delBtn("posts", pid));
+    box.append(c);
+  }
+}
+
+const QS = [ // question, options, right answer is FIRST
+  ["Which city is Uganda's capital?", "Kampala", "Gulu", "Mbarara"],
+  ["7 × 8 = ?", "56", "54", "64"],
+  ["Biggest planet?", "Jupiter", "Saturn", "Earth"],
+  ["Uganda's independence year?", "1962", "1960", "1986"],
+  ["Where does the Nile leave Lake Victoria?", "Jinja", "Entebbe", "Masaka"],
+  ["Uganda's national bird?", "Crested crane", "Shoebill", "African fish eagle"],
+  ["How many legs does a spider have?", "8", "6", "10"],
+  ["Chemical formula of water?", "H₂O", "CO₂", "O₂"]
+];
+const mix = a => [...a].sort(() => Math.random() - .5);
+async function quiz(box) {
+  const c = el("div", "", { className: "box" });
+  const name = el("input", "", { placeholder: "Fighter name", maxLength: 30 });
+  const go = el("button", "Start battle");
+  c.append(el("p", "5 questions. Faster answers score more. Beat your friends!"), name, go);
+  box.append(c);
+  go.onclick = () => {
+    const set = mix(QS).slice(0, 5), who = name.value.trim() || "Mystery fighter";
+    let i = 0, score = 0;
+    const next = async () => {
+      if (i === 5) {
+        c.replaceChildren(el("h2", who + ": " + score + " pts 🏆"));
+        try { await add("scores", { name: who, score }); setTimeout(show, 1500); }
+        catch { c.append(el("p", "Score didn't save.")); }
+        return;
+      }
+      const [q, ...a] = set[i++], start = Date.now();
+      c.replaceChildren(el("h3", i + "/5. " + q));
+      let done = false;
+      mix(a).forEach(o => {
+        const b = el("button", o, { className: "wide" });
+        b.onclick = () => {
+          if (done) return;
+          done = true;
+          const right = o === a[0];
+          if (right) score += Math.max(10, 20 - Math.floor((Date.now() - start) / 1000));
+          b.textContent = o + (right ? " ✅" : " ❌ it's " + a[0]);
+          setTimeout(next, 1100);
+        };
+        c.append(b);
+      });
+    };
+    next();
+  };
+  const top = (await read("scores")).sort((a, b) => b.score - a.score).slice(0, 10);
+  const t = el("div", "", { className: "box" });
+  t.append(el("h3", "Top fighters"));
+  top.forEach((s, i) => {
+    const line = el("p", (i + 1) + ". " + s.name + ": " + s.score);
+    if (token) line.append(" ", delBtn("scores", s.id));
+    t.append(line);
+  });
+  if (!top.length) t.append(el("p", "No champion yet."));
+  box.append(t);
+}
+
+async function show() {
+  const [, title, color, hint] = tabs[now];
+  const box = el("section");
+  const h = el("h2", title);
+  h.style.cssText = "color:#fff;margin-top:22px";
+  box.append(h);
+  $("app").replaceChildren(box);
+  [...$("nav").children].forEach(b => b.className = b.dataset.t === now ? "on" : "");
+  try {
+    if (now !== "admin") (await read("posts")).filter(p => p.kind === "news").slice(0, 3).forEach(p => {
+      const n = el("div", "📢 " + p.text, { className: "box" });
+      n.style.background = "#ffe135";
+      if (token) n.append(" ", delBtn("posts", p.id));
+      box.append(n);
+    });
+    if (now === "admin") admin(box);
+    else if (now === "polls") await polls(box);
+    else if (now === "quiz") await quiz(box);
+    else { form(now, hint, box); await wall(now, color, box); }
+  } catch { box.append(el("p", "Couldn't load. Check your internet, then tap the tab again.", { className: "box" })); }
+}
+for (const t in tabs) {
+  const b = el("button", tabs[t][0]);
+  b.dataset.t = t;
+  b.onclick = () => { now = t; show(); scrollTo(0, 0); };
+  $("nav").append(b);
+}
+$("demo").hidden = !!LIVE;
+show();
+</script>
+</body>
+</html>
