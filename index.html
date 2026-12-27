@@ -247,7 +247,9 @@ function form(kind, hint, box) {
   if (kind !== "confess") f.append(name);
   f.append(text);
   if (kind === "birthday") f.append(extra);
-  if (kind !== "confess") f.append(voice.box, label);
+  f.append(voice.box);
+  if (kind === "confess") f.append(el("p", "⚠️ Friends may recognise your voice. Type if you want to stay secret."));
+  else f.append(label);
   f.append(b, msg);
   box.append(f);
 }
