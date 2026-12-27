@@ -26,6 +26,7 @@ summary{cursor:pointer;margin:10px 0;font-weight:800}
 .note{background:var(--c);transform:rotate(-1deg)}
 .note:nth-child(even){transform:rotate(1.2deg)}
 .note small{display:block;margin-top:6px}
+audio{width:100%;margin:8px 0}
 .note video,.note img{max-width:100%;border-radius:10px;margin-top:8px}
 .wide{display:block;width:100%;margin-top:8px;text-align:left}
 .bar{height:10px;background:#ff4fa3;border-radius:6px;margin-top:4px}
@@ -97,9 +98,43 @@ async function upload(file) {
   if (f.size > 20 * 1024 * 1024) throw "big";
   const ext = f !== file ? "jpg" : (file.name.split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "");
   const path = "media/" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) + "." + ext;
-  const res = await store(path, "POST", f.type, f);
+  let data;
+  try { data = await f.arrayBuffer(); } catch { throw "Your phone couldn't open that file. Save it to the phone first"; }
+  const res = await store(path, "POST", f.type, data);
   if (!res.ok) throw "Upload " + res.status + " " + (await res.text()).slice(0, 150);
   return base() + "public/" + path;
+}
+function recorder() {
+  const box = el("div"), b = el("button", "🎤 Record voice note", { type: "button" });
+  const play = el("audio", "", { controls: true, hidden: true });
+  let rec, file = null;
+  box.append(b, play);
+  b.onclick = async () => {
+    if (rec && rec.state === "recording") return rec.stop();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const bits = [];
+      rec = new MediaRecorder(stream);
+      rec.ondataavailable = e => bits.push(e.data);
+      rec.onstop = () => {
+        stream.getTracks().forEach(t => t.stop());
+        const type = rec.mimeType.split(";")[0] || "audio/webm";
+        file = new File(bits, type.includes("mp4") ? "voice.m4a" : type.includes("ogg") ? "voice.ogg" : "voice.weba", { type });
+        play.src = URL.createObjectURL(file);
+        play.hidden = false;
+        b.textContent = "🎤 Record again";
+      };
+      rec.start();
+      b.textContent = "⏹ Stop recording";
+      setTimeout(() => { if (rec.state === "recording") rec.stop(); }, 60000);
+    } catch { b.textContent = "Allow the microphone, then tap again"; }
+  };
+  return { box, file: () => file, busy: () => rec && rec.state === "recording" };
+}
+function show_media(url) {
+  if (/\.(weba|m4a|ogg)$/i.test(url)) return el("audio", "", { src: url, controls: true, preload: "metadata" });
+  if (/\.(jpe?g|png|gif|webp|heic)$/i.test(url)) return el("img", "", { src: url, alt: "" });
+  return el("video", "", { src: url, controls: true, playsInline: true, preload: "metadata" });
 }
 function delBtn(t, id, media) {
   const b = el("button", "Delete");
@@ -118,19 +153,22 @@ function replies(p, list, n) {
   d.append(el("summary", "💬 Replies (" + list.length + ")"));
   for (const x of list) {
     const line = el("p", x.name + ": " + x.text);
-    if (token) line.append(" ", delBtn("replies", x.id));
+    if (token) line.append(" ", delBtn("replies", x.id, x.media));
     d.append(line);
+    if (x.media) d.append(show_media(x.media));
   }
   const who = el("input", "", { placeholder: "Nickname (optional)", maxLength: 30 });
   const text = el("input", "", { placeholder: "Say something", maxLength: 200 });
+  const voice = recorder();
   const b = el("button", "Reply");
   b.onclick = async () => {
-    if (!text.value.trim()) return;
+    const v = voice.file();
+    if (voice.busy() || (!text.value.trim() && !v)) return;
     b.disabled = true;
-    try { await add("replies", { post_id: p.id, name: who.value.trim() || "Anonymous", text: text.value.trim() }); open[p.id] = true; show(); }
-    catch { b.disabled = false; b.textContent = "Didn't send, try again"; }
+    try { const media = v ? await upload(v) : ""; await add("replies", { media, post_id: p.id, name: who.value.trim() || "Anonymous", text: text.value.trim() }); open[p.id] = true; show(); }
+    catch (e) { b.disabled = false; b.textContent = "Didn't send: " + (e.message || e); }
   };
-  d.append(who, text, b);
+  d.append(who, text, voice.box, b);
   n.append(d);
 }
 function admin(box) {
@@ -188,10 +226,13 @@ function form(kind, hint, box) {
   const pick = el("input", "", { type: "file", accept: "image/*,video/*" });
   const label = el("label", "📷 Add a photo or short video (optional)");
   label.append(pick);
+  const voice = recorder();
   const msg = el("p");
   const b = el("button", "Post it");
   b.onclick = async () => {
-    const file = pick.files[0];
+    if (voice.busy()) return msg.textContent = "Stop the recording first.";
+    if (voice.file() && pick.files[0]) return msg.textContent = "Send a voice note or a photo/video, one at a time.";
+    const file = voice.file() || pick.files[0];
     if ((!text.value.trim() && !file) || (kind === "birthday" && (!extra.value || !name.value.trim()))) return msg.textContent = "Fill it in first 👀";
     b.disabled = true;
     try {
@@ -206,7 +247,7 @@ function form(kind, hint, box) {
   if (kind !== "confess") f.append(name);
   f.append(text);
   if (kind === "birthday") f.append(extra);
-  if (kind !== "confess") f.append(label);
+  if (kind !== "confess") f.append(voice.box, label);
   f.append(b, msg);
   box.append(f);
 }
@@ -229,9 +270,7 @@ async function wall(kind, color, box) {
       if (/\.(jpe?g|png|gif|webp)(\?|$)/i.test(p.extra)) n.append(el("img", "", { src: p.extra, alt: "" }));
       else n.append(el("a", "Open link", { href: p.extra, target: "_blank", rel: "noopener noreferrer" }));
     }
-    if (p.media) n.append(/\.(jpe?g|png|gif|webp|heic)$/i.test(p.media)
-      ? el("img", "", { src: p.media, alt: "" })
-      : el("video", "", { src: p.media, controls: true, playsInline: true, preload: "metadata" }));
+    if (p.media) n.append(show_media(p.media));
     replies(p, all.filter(x => x.post_id === p.id), n);
     if (token) n.append(delBtn("posts", p.id, p.media));
     box.append(n);
