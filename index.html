@@ -171,6 +171,19 @@ function replies(p, list, n) {
   d.append(who, text, voice.box, b);
   n.append(d);
 }
+const TRUTH = ["What's the funniest thing you've done in class?", "Which subject makes you sleepy?", "What food can't you share?", "What did you want to be when you were small?", "What's your most useless talent?", "Which song do you secretly love?", "What's the worst excuse you've ever given?"];
+const DARE = ["Talk like a news reader for one minute.", "Do your best chicken impression.", "Sing the alphabet like a gospel choir.", "Say a tongue twister three times fast.", "Walk like a robot to the door and back.", "Give someone near you a kind compliment.", "Make up a rap about posho and beans."];
+function truth(box) {
+  const c = el("div", "", { className: "box" });
+  const out = el("h3", "Take turns. Skip anything you don't like.");
+  c.append(out);
+  for (const [label, list] of [["🤔 Truth", TRUTH], ["🔥 Dare", DARE]]) {
+    const b = el("button", label, { className: "wide" });
+    b.onclick = () => out.textContent = list[Math.floor(Math.random() * list.length)];
+    c.append(b);
+  }
+  box.append(c);
+}
 function admin(box) {
   const c = el("div", "", { className: "box" });
   box.append(c);
@@ -191,15 +204,15 @@ function admin(box) {
     return c.append(mail, pass, b, msg);
   }
   const type = el("select");
-  type.append(el("option", "Announcement / funny note", { value: "news" }), el("option", "New poll", { value: "poll" }));
+  type.append(el("option", "Announcement / funny note", { value: "news" }), el("option", "New poll", { value: "poll" }), el("option", "Class award", { value: "award" }));
   const text = el("textarea", "", { placeholder: "Message or poll question", maxLength: 300 });
   const opts = el("input", "", { placeholder: "Poll options, separated by commas", maxLength: 300 });
   const b = el("button", "Post as admin"), msg = el("p");
   b.onclick = async () => {
-    const poll = type.value === "poll";
+    const poll = type.value !== "news";
     if (!text.value.trim() || (poll && opts.value.split(",").filter(o => o.trim()).length < 2)) return msg.textContent = "Add a message (polls need 2+ options).";
     try {
-      await add("posts", { kind: type.value, name: "Admin 👑", text: text.value.trim(), extra: poll ? opts.value.trim() : "" });
+      await add("posts", { kind: poll ? "poll" : "news", name: "Admin 👑", text: (type.value === "award" ? "🏆 " : "") + text.value.trim(), extra: poll ? opts.value.trim() : "" });
       text.value = opts.value = ""; msg.textContent = "Posted!";
     } catch { msg.textContent = "Didn't send. Sign in again."; }
   };
@@ -214,6 +227,8 @@ const tabs = {
   quiz: ["⚔️ Quiz", "Quiz battle"],
   birthday: ["🎂 Birthdays", "Birthday wall", "#ffc078", "Birthday message"],
   talent: ["🌟 Talent", "Talent wall", "#a5d8ff", "What's your talent? Show off."],
+  truth: ["🎲 Truth/Dare", "Truth or Dare"],
+  awards: ["🏆 Awards", "Class awards"],
   admin: ["👑 Admin", "Admin corner"]
 };
 let now = "confess";
@@ -284,13 +299,13 @@ const POLLS = [
   ["p2", "Pick one forever", ["Rolex 🌯", "Chapati and beans 🫘", "Chips and chicken 🍗"]],
   ["p3", "Would you rather…", ["Fight one giant chicken 🐔", "Fight 50 tiny goats 🐐"]]
 ];
-async function polls(box) {
+async function polls(box, awards) {
   const votes = await read("votes");
   let me;
   try { me = localStorage.me || (localStorage.me = Math.random().toString(36).slice(2)); } catch { me = "guest" + Date.now(); }
-  const made = (await read("posts")).filter(p => p.kind === "poll")
+  const made = (await read("posts")).filter(p => p.kind === "poll" && p.text.startsWith("🏆") === awards)
     .map(p => ["a" + p.id, p.text, p.extra.split(",").map(o => o.trim()).filter(Boolean).slice(0, 6), p.id]);
-  for (const [id, q, opts, pid] of [...made, ...POLLS]) {
+  for (const [id, q, opts, pid] of [...made, ...(awards ? [] : POLLS)]) {
     const c = el("div", "", { className: "box" });
     const all = votes.filter(v => v.poll === id);
     c.append(el("h3", q));
@@ -308,6 +323,7 @@ async function polls(box) {
     if (token && pid) c.append(delBtn("posts", pid));
     box.append(c);
   }
+  if (awards && !made.length) box.append(el("p", "No awards yet. The admin will add some!", { className: "box" }));
 }
 
 const QS = [ // question, options, right answer is FIRST
@@ -383,7 +399,9 @@ async function show() {
       box.append(n);
     });
     if (now === "admin") admin(box);
-    else if (now === "polls") await polls(box);
+    else if (now === "polls") await polls(box, false);
+    else if (now === "awards") await polls(box, true);
+    else if (now === "truth") truth(box);
     else if (now === "quiz") await quiz(box);
     else { form(now, hint, box); await wall(now, color, box); }
   } catch { box.append(el("p", "Couldn't load. Check your internet, then tap the tab again.", { className: "box" })); }
